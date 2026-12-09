@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from crm.dedup.contract import (
-    amounts_within_one_percent,
+    inside_one_percent_band,
     matched_rules,
     normalize_contract_no,
     periods_overlap,
@@ -91,7 +91,7 @@ def test_r3_touching_periods_count_as_overlap():
 
 # --- R4 amount within 1% ----------------------------------------------------
 def test_r4_boundary_exactly_one_percent_scores_70():
-    assert amounts_within_one_percent(10_000, 10_100)
+    assert inside_one_percent_band(10_000, 10_100)
     assert score_pair(
         c(contract_no="HT-2026-001", amount_fen=10_000),
         c(contract_no="HT-2026-077", amount_fen=10_100),
@@ -106,8 +106,8 @@ R4_LARGE = 12_000_000
 
 
 def test_r4_boundary_one_point_zero_one_percent_does_not_match():
-    assert amounts_within_one_percent(R4_BAND, R4_BAND + 100)
-    assert not amounts_within_one_percent(R4_BAND, R4_JUST_OVER)
+    assert inside_one_percent_band(R4_BAND, R4_BAND + 100)
+    assert not inside_one_percent_band(R4_BAND, R4_JUST_OVER)
     assert score_pair(
         c(contract_no="HT-2026-001", amount_fen=R4_BAND),
         c(contract_no="HT-2026-077", amount_fen=R4_JUST_OVER),
@@ -131,8 +131,8 @@ def test_r4_boundary_one_point_zero_one_percent_does_not_match():
     ],
 )
 def test_r4_integer_boundaries_both_directions(a, b, expected):
-    assert amounts_within_one_percent(a, b) is expected
-    assert amounts_within_one_percent(b, a) is expected, "rule must be symmetric"
+    assert inside_one_percent_band(a, b) is expected
+    assert inside_one_percent_band(b, a) is expected, "rule must be symmetric"
 
 
 def test_r4_uses_integers_not_floats(monkeypatch):
@@ -144,9 +144,9 @@ def test_r4_uses_integers_not_floats(monkeypatch):
 
     monkeypatch.setattr(builtins, "float", forbidden)
     try:
-        assert amounts_within_one_percent(10_000, 10_100)
-        assert amounts_within_one_percent(R4_LARGE, R4_LARGE + 120_000)
-        assert not amounts_within_one_percent(R4_LARGE, R4_JUST_OVER)
+        assert inside_one_percent_band(10_000, 10_100)
+        assert inside_one_percent_band(R4_LARGE, R4_LARGE + 120_000)
+        assert not inside_one_percent_band(R4_LARGE, R4_JUST_OVER)
         score_pair(c(contract_no="X", amount_fen=R4_LARGE), c(contract_no="Y", amount_fen=R4_JUST_OVER))
     finally:
         monkeypatch.setattr(builtins, "float", real_float)

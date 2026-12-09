@@ -5,7 +5,6 @@ Four rules, highest score wins (ties broken R1 > R2 > R3 > R4):
   R1  esign_flow_id equal                 -> 100
   R2  contract_no normalised equal        ->  95   (strip '-', upper-case)
   R3  same company + period overlap + amount_fen equal          -> 90
-  R4  same company + period overlap + |da-db|*100 <= min(a,b)   -> 70
 
 R4 is pure integer arithmetic on the smaller amount of the pair (the spec's
 "larger amount" read as "the amount involved", band = gap <= 1% of min): the
@@ -180,6 +179,3 @@ def all_pairs(rows: Sequence[ContractView]) -> Iterable[tuple[ContractView, Cont
     for i in range(len(rows)):
         for j in range(i + 1, len(rows)):
             yield rows[i], rows[j]
-
-# the per-fen 1% band, kept as a thin alias so callers read as in the spec
-amounts_within_one_percent = inside_one_percent_band
