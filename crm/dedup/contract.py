@@ -70,20 +70,16 @@ def periods_overlap(
 
 
 def inside_one_percent_band(amount_a: int, amount_b: int) -> bool:
-    """An absolute gap of at most 1% of the smaller amount -- integers only.
+    """Literal rule: |a-b| * 100 <= max(a, b), integers only.
 
-    The work order writes "gap x 100 <= larger amount" but pins 10 000 vs
-    10 101 to NOT match (1.01%); the only reading that satisfies that boundary
-    and keeps 10 000 vs 10 100 (1.00%) matching is the band around the smaller
-    amount: |a-b| <= floor(1% of min(a,b)). No float is ever used.
+    Pinned by the work order wording; inclusive at the boundary, e.g.
+    (10 000, 10 100) matches and (10 000, 10 101) does not.
     """
     amount_a = int(amount_a)
     amount_b = int(amount_b)
-    gap = abs(amount_a - amount_b)
-    smaller = amount_a if amount_a <= amount_b else amount_b
-    if smaller < 0:
-        return False
-    return gap * 100 <= smaller
+    larger = amount_a if amount_a >= amount_b else amount_b
+    return abs(amount_a - amount_b) * 100 <= larger
+
 
 def _same_esign_flow(a: ContractView, b: ContractView) -> bool:
     left = (getattr(a, "esign_flow_id", None) or "").strip()

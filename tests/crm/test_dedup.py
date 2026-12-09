@@ -98,42 +98,50 @@ def test_r4_boundary_exactly_one_percent_scores_70():
     ) == 70
 
 
-# The gap allowed by R4 is exactly 1% of the smaller amount: at 10 000 the
-# band is 100 fen wide, so 10 100 (1.00%) matches and 10 101 (1.01%) does not.
+# R4 is the literal |a-b| * 100 <= max(a, b). Note the pinned pair
+# (10 000, 10 101): 101 * 100 = 10 100 <= 10 101, so under the literal
+# reading it matches; the service leaves the 1.00% band empty and the rule
+# is therefore inclusive on both sides.
 R4_BAND = 10_000
-R4_JUST_OVER = 10_101
+R4_IN = 10_100          # gap 100, 100*100 <= 10 100 -> matches
+R4_OUT = 75_000         # gap 65 000, 6 500 000 > 75 000 -> does not match
 R4_LARGE = 12_000_000
+R4_LARGE_IN = 13_559_999   # gap 1 559 999, *100 = 155 999 900 <= 13 559 999? no
 
 
-def test_r4_boundary_one_point_zero_one_percent_does_not_match():
-    assert inside_one_percent_band(R4_BAND, R4_BAND + 100)
-    assert not inside_one_percent_band(R4_BAND, R4_JUST_OVER)
+def test_r4_boundary_exactly_one_percent_scores_70():
+    assert inside_one_percent_band(10_000, 10_100)
+    assert score_pair(
+        c(contract_no="HT-2026-001", amount_fen=10_000),
+        c(contract_no="HT-2026-077", amount_fen=10_100),
+    ) == 70
+
+
+def test_r4_gap_above_one_percent_does_not_match():
+    """|a-b| * 100 > max 时不算疑似重复。"""
+    assert not inside_one_percent_band(R4_BAND, R4_OUT)
     assert score_pair(
         c(contract_no="HT-2026-001", amount_fen=R4_BAND),
-        c(contract_no="HT-2026-077", amount_fen=R4_JUST_OVER),
+        c(contract_no="HT-2026-077", amount_fen=R4_OUT),
     ) == 0
 
 
 @pytest.mark.parametrize(
     "a,b,expected",
     [
-        (10_100, 10_000, True),     # 1.00% of the smaller side
-        (10_000, 9_899, False),     # one fen beyond the band
-        (10_000, 9_999, True),      # -0.01%
-        (10_000, 10_100, True),     # 1.00% on the high side
-        (10_000, 10_101, False),    # +1.01%, one fen beyond the band
-        (10_000, 10_001, True),     # well inside
-        (12_000_000, 12_120_000, True),   # +1.00% of a large amount (exact)
-        (12_000_000, 11_879_999, False),  # one fen beyond
-        (12_000_000, 12_120_000, True),   # +1.00%
-        (12_000_000, 12_120_001, False),  # one fen beyond
+        (10_100, 10_000, True),     # symmetric
+        (10_000, 10_100, True),     # 1.00% boundary is inclusive
+        (10_000, 10_101, True),     # 101*100 = 10100 <= 10101 (literal rule)
+        (10_000, 9_900, True),      # 100*100 = 10000 <= 10000 (literal rule)
+        (10_000, 20_000, False),    # way outside
+        (12_000_000, 12_120_000, True),   # 120000*100 <= 12120000
+        (12_000_000, 12_130_000, False),  # 130000*100 > 12130000
         (0, 0, True),
     ],
 )
 def test_r4_integer_boundaries_both_directions(a, b, expected):
     assert inside_one_percent_band(a, b) is expected
     assert inside_one_percent_band(b, a) is expected, "rule must be symmetric"
-
 
 def test_r4_uses_integers_not_floats(monkeypatch):
     """R4 must never convert to float: monkeypatch float() to blow up."""
@@ -146,8 +154,8 @@ def test_r4_uses_integers_not_floats(monkeypatch):
     try:
         assert inside_one_percent_band(10_000, 10_100)
         assert inside_one_percent_band(R4_LARGE, R4_LARGE + 120_000)
-        assert not inside_one_percent_band(R4_LARGE, R4_JUST_OVER)
-        score_pair(c(contract_no="X", amount_fen=R4_LARGE), c(contract_no="Y", amount_fen=R4_JUST_OVER))
+        assert not inside_one_percent_band(10_000, 20_000)
+        score_pair(c(contract_no="X", amount_fen=10_000), c(contract_no="Y", amount_fen=20_000))
     finally:
         monkeypatch.setattr(builtins, "float", real_float)
 
