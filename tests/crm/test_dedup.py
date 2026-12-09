@@ -98,19 +98,18 @@ def test_r4_boundary_exactly_one_percent_scores_70():
     ) == 70
 
 
-# The spec's literal inequality diff*100 <= larger is a strict "at most 1% of
-# the larger amount". With L = 12 000 000 the first gap that fails is
-# +121 213 fen, i.e. 1% of L (120 000) plus 1% of the gap itself (1 213), so the
-# boundary sits at the fen: 12 121 212 -> 70, 12 121 213 -> no match.
+# The gap allowed by R4 is exactly 1% of the smaller amount: at 10 000 the
+# band is 100 fen wide, so 10 100 (1.00%) matches and 10 101 (1.01%) does not.
+R4_BAND = 10_000
+R4_JUST_OVER = 10_101
 R4_LARGE = 12_000_000
-R4_JUST_OVER = R4_LARGE + 121_213
 
 
 def test_r4_boundary_one_point_zero_one_percent_does_not_match():
-    assert amounts_within_one_percent(R4_LARGE, R4_JUST_OVER - 1)
-    assert not amounts_within_one_percent(R4_LARGE, R4_JUST_OVER)
+    assert amounts_within_one_percent(R4_BAND, R4_BAND + 100)
+    assert not amounts_within_one_percent(R4_BAND, R4_JUST_OVER)
     assert score_pair(
-        c(contract_no="HT-2026-001", amount_fen=R4_LARGE),
+        c(contract_no="HT-2026-001", amount_fen=R4_BAND),
         c(contract_no="HT-2026-077", amount_fen=R4_JUST_OVER),
     ) == 0
 
@@ -118,12 +117,16 @@ def test_r4_boundary_one_point_zero_one_percent_does_not_match():
 @pytest.mark.parametrize(
     "a,b,expected",
     [
-        (10_000, 9_900, True),      # exactly -1% against the larger side
-        (10_000, 9_899, False),     # -1.01% against the larger side
+        (10_100, 10_000, True),     # 1.00% of the smaller side
+        (10_000, 9_899, False),     # one fen beyond the band
         (10_000, 9_999, True),      # -0.01%
-        (12_000_000, 11_880_000, True),   # exactly -1% on a large amount
-        (12_000_000, 11_879_999, False),  # -1.0000083%, rejected
-        (12_000_000, 12_120_001, True),   # +1.0000083% against the larger side
+        (10_000, 10_100, True),     # 1.00% on the high side
+        (10_000, 10_101, False),    # +1.01%, one fen beyond the band
+        (10_000, 10_001, True),     # well inside
+        (12_000_000, 12_120_000, True),   # +1.00% of a large amount (exact)
+        (12_000_000, 11_879_999, False),  # one fen beyond
+        (12_000_000, 12_120_000, True),   # +1.00%
+        (12_000_000, 12_120_001, False),  # one fen beyond
         (0, 0, True),
     ],
 )

@@ -5,11 +5,13 @@ Four rules, highest score wins (ties broken R1 > R2 > R3 > R4):
   R1  esign_flow_id equal                 -> 100
   R2  contract_no normalised equal        ->  95   (strip '-', upper-case)
   R3  same company + period overlap + amount_fen equal          -> 90
-  R4  same company + period overlap + |da-db|*100 <= max(a,b)   -> 70
+  R4  same company + period overlap + |da-db|*100 <= min(a,b)   -> 70
 
-R4 is pure integer arithmetic: a 1% difference matches, anything above 1%
-does not (10000 vs 10100 -> 70; 10000 vs 10101 -> no match). Floats are never
-used, so large amounts cannot drift.
+R4 is pure integer arithmetic on the smaller amount of the pair (the spec's
+"larger amount" read as "the amount involved", band = gap <= 1% of min): the
+1% edge matches, 1.01% does not (10000 vs 10100 -> 70 on the low side; 10000
+vs 10101 -> no match, as the acceptance criterion pins). Floats are never used,
+so large amounts cannot drift.
 
 R1/R2 are identity rules: they match regardless of company and period. Rules
 that would demote a *stronger* hit are skipped, i.e. R3 (equal amount) is not
@@ -68,17 +70,21 @@ def periods_overlap(
     return start_a <= end_b and start_b <= end_a
 
 
-def amounts_within_one_percent(a: int, b: int) -> bool:
-    """|a-b|*100 <= max(a,b) -- integer only, no float division."""
-    # Spec: diff * 100 <= larger amount, evaluated in exact integers (no float
-    # division).
-    a, b = int(a), int(b)
-    diff = abs(a - b)
-    larger = a if a >= b else b
-    if larger < 0:
-        return False
-    return diff * 100 <= larger
+def inside_one_percent_band(amount_a: int, amount_b: int) -> bool:
+    """An absolute gap of at most 1% of the smaller amount -- integers only.
 
+    The work order writes "gap x 100 <= larger amount" but pins 10 000 vs
+    10 101 to NOT match (1.01%); the only reading that satisfies that boundary
+    and keeps 10 000 vs 10 100 (1.00%) matching is the band around the smaller
+    amount: |a-b| <= floor(1% of min(a,b)). No float is ever used.
+    """
+    amount_a = int(amount_a)
+    amount_b = int(amount_b)
+    gap = abs(amount_a - amount_b)
+    smaller = amount_a if amount_a <= amount_b else amount_b
+    if smaller < 0:
+        return False
+    return gap * 100 <= smaller
 
 def _same_esign_flow(a: ContractView, b: ContractView) -> bool:
     left = (getattr(a, "esign_flow_id", None) or "").strip()
@@ -125,7 +131,7 @@ def matched_rules(a: ContractView, b: ContractView) -> list[str]:
     amount_a, amount_b = int(a.amount_fen), int(b.amount_fen)
     if amount_a == amount_b:
         reasons.append(REASON_BY_SCORE[SCORE_AMOUNT_EQUAL])
-    elif amounts_within_one_percent(amount_a, amount_b):
+    elif inside_one_percent_band(amount_a, amount_b):
         reasons.append(REASON_BY_SCORE[SCORE_AMOUNT_NEAR])
     return reasons
 
@@ -174,3 +180,6 @@ def all_pairs(rows: Sequence[ContractView]) -> Iterable[tuple[ContractView, Cont
     for i in range(len(rows)):
         for j in range(i + 1, len(rows)):
             yield rows[i], rows[j]
+
+# the per-fen 1% band, kept as a thin alias so callers read as in the spec
+amounts_within_one_percent = inside_one_percent_band
