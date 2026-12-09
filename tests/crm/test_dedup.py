@@ -1,0 +1,163 @@
+"""AC1 -- the four rules, each with hit and miss cases, including the 1% /
+1.01% amount boundary. Pure function tests: no database needed."""
+from __future__ import annotations
+
+import builtins
+import uuid
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+from crm.dedup.contract import (
+    amounts_within_one_percent,
+    matched_rules,
+    normalize_contract_no,
+    periods_overlap,
+    score_pair,
+)
+
+COMPANY = uuid.UUID("33333333-3333-4333-8333-333333333333")
+OTHER = uuid.UUID("44444444-4444-4444-8444-444444444444")
+
+
+def c(**kw):
+    base = dict(
+        id=uuid.uuid4(),
+        company_id=COMPANY,
+        contract_no="HT-2026-001",
+        esign_flow_id=None,
+        amount_fen=10_000,
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 12, 31),
+    )
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+# --- R1 esign_flow_id -------------------------------------------------------
+def test_r1_same_esign_flow_scores_100():
+    assert score_pair(c(esign_flow_id="ES-1"), c(esign_flow_id="ES-1")) == 100
+
+
+@pytest.mark.parametrize("left,right", [("ES-1", "ES-2"), ("ES-1", None), (None, None), ("", "")])
+def test_r1_different_or_empty_flow_does_not_match(left, right):
+    pair = (c(esign_flow_id=left), c(esign_flow_id=right, contract_no="HT-9", amount_fen=20_000))
+    assert score_pair(*pair) == 0
+
+
+# --- R2 contract_no ---------------------------------------------------------
+def test_r2_normalised_contract_no_scores_95():
+    assert score_pair(c(contract_no="HT-2026-001"), c(contract_no="ht2026001")) == 95
+
+
+def test_r2_different_contract_no_does_not_match():
+    # same company + overlapping period, amounts 5% apart: only R2 could fire
+    assert score_pair(c(contract_no="HT-2026-001"), c(contract_no="HT-2026-002", amount_fen=12_000)) == 0
+
+
+@pytest.mark.parametrize("raw,expected", [("ht-2026-001", "HT2026001"), ("HT2026001", "HT2026001"), ("---", None), ("", None), (None, None)])
+def test_r2_normalisation(raw, expected):
+    assert normalize_contract_no(raw) == expected
+
+
+def test_r2_all_hyphen_numbers_do_not_collide():
+    assert score_pair(c(contract_no="-"), c(contract_no="--", amount_fen=20_000)) == 0
+
+
+# --- R3 amount equal -------------------------------------------------------
+def test_r3_same_company_overlap_equal_amount_scores_90():
+    assert score_pair(c(contract_no="HT-2026-001"), c(contract_no="HT-2026-077")) == 90
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"company_id": OTHER},  # different company
+        {"start_date": date(2027, 1, 1), "end_date": date(2027, 12, 31)},  # no overlap
+        {"amount_fen": 60_000},  # > 1% apart
+    ],
+)
+def test_r3_misses(kwargs):
+    assert score_pair(c(contract_no="HT-2026-001"), c(contract_no="HT-2026-077", **kwargs)) == 0
+
+
+def test_r3_touching_periods_count_as_overlap():
+    left = c(contract_no="A", start_date=date(2026, 1, 1), end_date=date(2026, 6, 30))
+    right = c(contract_no="B", start_date=date(2026, 6, 30), end_date=date(2026, 12, 31))
+    assert periods_overlap(left.start_date, left.end_date, right.start_date, right.end_date)
+    assert score_pair(left, right) == 90
+
+
+# --- R4 amount within 1% ----------------------------------------------------
+def test_r4_boundary_exactly_one_percent_scores_70():
+    assert amounts_within_one_percent(10_000, 10_100)
+    assert score_pair(
+        c(contract_no="HT-2026-001", amount_fen=10_000),
+        c(contract_no="HT-2026-077", amount_fen=10_100),
+    ) == 70
+
+
+# The spec's literal inequality diff*100 <= larger is a strict "at most 1% of
+# the larger amount". With L = 12 000 000 the first gap that fails is
+# +121 213 fen, i.e. 1% of L (120 000) plus 1% of the gap itself (1 213), so the
+# boundary sits at the fen: 12 121 212 -> 70, 12 121 213 -> no match.
+R4_LARGE = 12_000_000
+R4_JUST_OVER = R4_LARGE + 121_213
+
+
+def test_r4_boundary_one_point_zero_one_percent_does_not_match():
+    assert amounts_within_one_percent(R4_LARGE, R4_JUST_OVER - 1)
+    assert not amounts_within_one_percent(R4_LARGE, R4_JUST_OVER)
+    assert score_pair(
+        c(contract_no="HT-2026-001", amount_fen=R4_LARGE),
+        c(contract_no="HT-2026-077", amount_fen=R4_JUST_OVER),
+    ) == 0
+
+
+@pytest.mark.parametrize(
+    "a,b,expected",
+    [
+        (10_000, 9_900, True),      # exactly -1% against the larger side
+        (10_000, 9_899, False),     # -1.01% against the larger side
+        (10_000, 9_999, True),      # -0.01%
+        (12_000_000, 11_880_000, True),   # exactly -1% on a large amount
+        (12_000_000, 11_879_999, False),  # -1.0000083%, rejected
+        (12_000_000, 12_120_001, True),   # +1.0000083% against the larger side
+        (0, 0, True),
+    ],
+)
+def test_r4_integer_boundaries_both_directions(a, b, expected):
+    assert amounts_within_one_percent(a, b) is expected
+    assert amounts_within_one_percent(b, a) is expected, "rule must be symmetric"
+
+
+def test_r4_uses_integers_not_floats(monkeypatch):
+    """R4 must never convert to float: monkeypatch float() to blow up."""
+    real_float = builtins.float
+
+    def forbidden(*_a, **_kw):
+        raise AssertionError("float() called -- the 1% rule must stay integral")
+
+    monkeypatch.setattr(builtins, "float", forbidden)
+    try:
+        assert amounts_within_one_percent(10_000, 10_100)
+        assert amounts_within_one_percent(R4_LARGE, R4_LARGE + 120_000)
+        assert not amounts_within_one_percent(R4_LARGE, R4_JUST_OVER)
+        score_pair(c(contract_no="X", amount_fen=R4_LARGE), c(contract_no="Y", amount_fen=R4_JUST_OVER))
+    finally:
+        monkeypatch.setattr(builtins, "float", real_float)
+
+
+# --- precedence -------------------------------------------------------------
+def test_highest_score_wins_not_first_match():
+    left = c(contract_no="HT-1", esign_flow_id="ES-7", amount_fen=10_000)
+    right = c(contract_no="HT-2", esign_flow_id="ES-7", amount_fen=10_100)
+    assert score_pair(left, right) == 100
+    assert matched_rules(left, right) == ["esign_flow_id"]
+
+
+def test_amount_rules_skipped_when_identity_rule_matches():
+    left = c(contract_no="HT-1", amount_fen=10_000)
+    right = c(contract_no="ht-1", amount_fen=10_100)
+    assert score_pair(left, right) == 95
